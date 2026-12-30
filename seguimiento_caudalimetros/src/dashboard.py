@@ -175,8 +175,7 @@ def build_dashboard_tables(inventory: Iterable[Mapping[str, Any]], reviews: Iter
                              "Nombre", default=_text(review.get("equipment_label"), key))),
             "Tipo de equipo": equipment_type,
             "Serie": _text(review.get("equipment_serial"), "Sin serie"),
-            "Activo": (inventory_asset_number(snapshot) if history
-                       else inventory_asset_number(meter) or inventory_asset_number(snapshot)),
+            "Activo": inventory_asset_number(snapshot if history or not meter else meter),
             "Material de tubería": _text(review.get("pipe_material")),
             "Circunferencia (mm)": review.get("circumference_mm") if ultrasonic or electromagnetic else None,
             "Espesor de pared (mm)": review.get("wall_thickness_mm") if ultrasonic else None,
