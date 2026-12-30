@@ -180,17 +180,23 @@ class SupabaseReviewRepository:
         self.bucket = settings.supabase_bucket
 
     def technical_schema_ready(self) -> bool:
+        return self._columns_exist(NEW_TECHNICAL_FIELDS)
+
+    def other_asset_schema_ready(self) -> bool:
+        return self._columns_exist(("other_asset_number",))
+
+    def _columns_exist(self, fields: tuple[str, ...]) -> bool:
         """Comprueba columnas nuevas incluso si la tabla todavía está vacía."""
         try:
             self.client.table(self.table_name).select(
-                ",".join(NEW_TECHNICAL_FIELDS)
+                ",".join(fields)
             ).limit(1).execute()
             return True
         except Exception as exc:
             code = str(getattr(exc, "code", ""))
             message = str(exc).lower()
             if code in {"42703", "PGRST204"} or (
-                any(field in message for field in NEW_TECHNICAL_FIELDS)
+                any(field in message for field in fields)
                 and ("does not exist" in message or "schema cache" in message)
             ):
                 return False
