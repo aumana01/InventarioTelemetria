@@ -167,3 +167,22 @@ def test_equipment_control_defaults_are_scoped_and_persist_across_blank_revision
         "equipment_serial": "OTRO",
         "transducer_serial": "OTRO-T",
     }
+
+
+def test_load_meters_respects_server_row_cap(monkeypatch):
+    rows = [
+        {"equipment_key": f"FM-{i:03d}", "attributes": {"Nombre": f"Equipo {i}"},
+         "sql_key_field": "OBJECTID", "synced_at": "2026-12-30T10:00:00Z"}
+        for i in range(5)
+    ]
+
+    class CappedQuery(FakeQuery):
+        def execute(self):
+            data = self.rows[self.start:min(self.end + 1, self.start + 2)]
+            return SimpleNamespace(data=data, count=len(self.rows))
+
+    client = SimpleNamespace(table=lambda _: CappedQuery(rows))
+    settings = SimpleNamespace(supabase_meters_table="caudalimetros", sql_key_field="OBJECTID")
+    monkeypatch.setattr(repository_module, "_client", lambda _: client)
+    result = SupabaseMeterRepository(settings).load_meters(page_size=1000)
+    assert result["Nombre"].tolist() == [f"Equipo {i}" for i in range(5)]
