@@ -41,6 +41,9 @@ La geodatabase continúa siendo la fuente maestra. Supabase mantiene una copia o
 - Controla como pendientes de reparación/mantenimiento la visualización en Perspective, Vision Client CCO, Vision Client SCADA vr2 y la descarga desde el módulo de reportes.
 - Controla reparaciones pendientes con semáforo verde/rojo para señal, calibración, energía, cableado, visualización de datos, repuestos y sustituciones.
 - Registra generalidades por tipo de equipo: ultrasónico, electromagnético, canal abierto e inserción.
+- Material de tubería mediante catálogo (PEAD, PVC, HD, HF, Acero, Asbesto, PEX, Concreto), conservando valores históricos existentes.
+- Circunferencia en ultrasónicos y electromagnéticos; espesor de pared, instalación V/Z, modelo y serie de transductores y Delta con signo en ultrasónicos; factor de calibración en electromagnéticos. El activo se consulta de la geodatabase sin volver a digitarlo.
+- Los campos técnicos se guardan en las revisiones, se precargan desde la última ficha, se pueden editar en el historial y se incluyen en el Dashboard y su exportación CSV.
 - Permite cargar un HTML comparativo manual y almacenarlo en un bucket privado de Supabase.
 - Para SharePoint, el agente extrae únicamente las trazas, layout y configuración de Plotly, las comprime como JSON gzip y evita almacenar Plotly.js repetidamente.
 - Plotly.js 3.0.1 se instala una sola vez con la aplicación mediante `plotly==6.0.1`.
@@ -98,6 +101,16 @@ Para activar el almacenamiento optimizado de gráficos SharePoint, ejecute tambi
 El agente versión 1.2.0 detecta automáticamente revisiones SharePoint que todavía estén en formato HTML, vuelve a leer el vínculo original, genera un `.plotly.json.gz`, actualiza la revisión y elimina el archivo HTML anterior del bucket después de confirmar la nueva copia. Los HTML manuales se mantienen compatibles como formato legado.
 
 La aplicación usa una `service_role_key` únicamente del lado servidor. No debe colocarse en código fuente, HTML o JavaScript.
+
+### Campos técnicos adicionales (30/12/2026)
+
+En instalaciones existentes, abra Supabase → SQL Editor y ejecute
+`migration_20261230_technical_fields.sql`. Agrega únicamente tres columnas
+opcionales: `transducer_installation`, `transducer_model` y `ultrasonic_delta`.
+Los demás datos solicitados ya tienen columnas en el esquema. La migración
+no cambia las revisiones existentes. Si todavía no se ejecuta, los tres nuevos
+campos permanecen deshabilitados en el formulario y se conserva el guardado
+de las demás columnas, sin enviar campos inexistentes a Supabase.
 
 ## 2. Secrets para Streamlit Cloud
 
