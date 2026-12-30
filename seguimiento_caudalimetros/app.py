@@ -19,6 +19,12 @@ from src.core import (
     MEASUREMENT_MODE_LABELS,
     QUALITY_VALUES,
     RECTIFICATION_VALUES,
+    PIPE_MATERIALS,
+    TRANSDUCER_INSTALLATIONS,
+    NEW_TECHNICAL_FIELDS,
+    inventory_asset_number,
+    pipe_material_choices,
+    parse_optional_decimal,
     system_display_label,
     determine_key_column,
     determine_key_column_from_frame,
@@ -158,6 +164,21 @@ def load_equipment_control_defaults(
 ) -> dict[str, str]:
     """Últimos tipo y números de serie guardados para un equipo específico."""
     return get_supabase_repo(current_settings).equipment_control_defaults(equipment_key)
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def load_technical_schema_ready(current_settings: Settings) -> bool:
+    return get_supabase_repo(current_settings).technical_schema_ready()
+
+
+def technical_schema_ready_for_form() -> bool:
+    if settings.demo_mode or not settings.supabase_configured:
+        return True
+    try:
+        return load_technical_schema_ready(settings)
+    except Exception:
+        st.warning("No fue posible comprobar las columnas técnicas nuevas en Supabase.")
+        return False
 
 
 @st.cache_data(ttl=30, show_spinner=False)
@@ -998,6 +1019,7 @@ def render_control_general_equipment(
     equipment_serial = st.text_input(
         "Número de serie del equipo",
         value=str(current.get("equipment_serial") or ""),
+        placeholder="Ej.: 2531NF62664",
         key=f"{prefix}-equipment-serial",
     )
 
@@ -1007,6 +1029,7 @@ def render_control_general_equipment(
             st.text_input(
                 "Número de serie de transductores",
                 value=str(current.get("transducer_serial") or ""),
+                placeholder="Ej.: 2527CO13328",
                 key=f"{prefix}-transducer-serial-control",
             ).strip()
             or None
@@ -1027,9 +1050,19 @@ def render_equipment_generalities(
     prefix: str,
     equipment_type: str,
     current: dict[str, Any] | None = None,
+    *,
+    inventory_snapshot: dict[str, Any] | None = None,
+    technical_ready: bool = True,
+    field_errors: list[str] | None = None,
 ) -> dict[str, Any]:
     current = current or {}
     st.markdown("### GENERALIDADES DEL EQUIPO")
+    st.text_input(
+        "Activo (geodatabase)",
+        value=inventory_asset_number(inventory_snapshot) or "Sin activo registrado",
+        disabled=True,
+        key=f"{prefix}-inventory-asset",
+    )
 
     payload: dict[str, Any] = {
         "is_ultrasonic": equipment_type == "Ultrasónico",
@@ -1048,6 +1081,28 @@ def render_equipment_generalities(
         "insertion_diameter": None,
     }
 
+    if technical_ready:
+        payload.update({field: None for field in NEW_TECHNICAL_FIELDS})
+    elif equipment_type == "Ultrasónico":
+        st.warning(
+            "Instalación V/Z, modelo de transductores y Delta requieren ejecutar "
+            "migration_20261230_technical_fields.sql en Supabase. "
+            "Los demás campos pueden seguir guardándose."
+        )
+
+    if equipment_type != "No definido":
+        material_options, saved_material = pipe_material_choices(current.get("pipe_material"))
+        payload["pipe_material"] = st.selectbox(
+            "Material de la tubería",
+            options=material_options,
+            index=material_options.index(saved_material),
+            format_func=lambda value: (
+                "Sin registrar" if not value else value if value in PIPE_MATERIALS
+                else f"{value} (valor histórico)"
+            ),
+            key=f"{prefix}-pipe-material-select",
+        ) or None
+
     if equipment_type == "Ultrasónico":
         u1, u2, u3 = st.columns(3)
         circumference = u1.number_input(
@@ -1059,7 +1114,7 @@ def render_equipment_generalities(
             key=f"{prefix}-circumference",
         )
         thickness = u2.number_input(
-            "Espesor [mm]",
+            "Espesor de pared [mm]",
             min_value=0.0,
             value=float(current.get("wall_thickness_mm") or 0),
             step=0.1,
@@ -1077,17 +1132,48 @@ def render_equipment_generalities(
         payload["circumference_mm"] = circumference
         payload["wall_thickness_mm"] = thickness
         payload["transducer_distance_mm"] = distance
-        payload["pipe_material"] = (
-            st.text_input(
-                "Material de tubería",
-                value=str(current.get("pipe_material") or ""),
-                key=f"{prefix}-pipe-material",
-            ).strip()
-            or None
-        )
+        if technical_ready:
+            install_options = ["", *TRANSDUCER_INSTALLATIONS]
+            installation = str(current.get("transducer_installation") or "").upper()
+            t1, t2 = st.columns(2)
+            payload["transducer_installation"] = t1.selectbox(
+                "Instalado en", options=install_options,
+                index=install_options.index(installation) if installation in install_options else 0,
+                format_func=lambda value: value or "Sin registrar",
+                key=f"{prefix}-transducer-installation",
+            ) or None
+            payload["transducer_model"] = t2.text_input(
+                "Modelo de transductores",
+                value=str(current.get("transducer_model") or ""),
+                placeholder="Ej.: NIC-CO01020K",
+                key=f"{prefix}-transducer-model",
+            ).strip() or None
+            delta_value = current.get("ultrasonic_delta")
+            delta_text = st.text_input(
+                "Delta",
+                value="" if delta_value is None else str(delta_value).replace(".", ","),
+                placeholder="Ej.: -1,07",
+                help="Admite valores negativos y separador decimal de coma o punto.",
+                key=f"{prefix}-ultrasonic-delta",
+            )
+            try:
+                payload["ultrasonic_delta"] = parse_optional_decimal(delta_text)
+            except ValueError as exc:
+                if field_errors is not None:
+                    field_errors.append(f"Delta: {exc}")
+                st.error(f"Delta: {exc}")
 
     elif equipment_type == "Electromagnético":
-        e1, e2 = st.columns(2)
+        e1, e2, e3 = st.columns(3)
+        existing_circumference = current.get("circumference_mm")
+        payload["circumference_mm"] = e3.number_input(
+            "Circunferencia [mm]",
+            min_value=0.0,
+            value=float(existing_circumference) if existing_circumference is not None else None,
+            step=0.1,
+            format="%.2f",
+            key=f"{prefix}-electromagnetic-circumference",
+        )
         diameter = e1.number_input(
             "Diámetro",
             min_value=0.0,
@@ -1098,13 +1184,14 @@ def render_equipment_generalities(
         calibration = e2.number_input(
             "Factor de calibración",
             min_value=0.0,
-            value=float(current.get("calibration_factor") or 0),
+            value=(float(current["calibration_factor"])
+                   if current.get("calibration_factor") is not None else None),
             step=0.0001,
             format="%.4f",
             key=f"{prefix}-calibration-factor",
         )
         payload["electromagnetic_diameter"] = diameter or None
-        payload["calibration_factor"] = calibration or None
+        payload["calibration_factor"] = calibration
 
     elif equipment_type == "Canal Abierto":
         c1, c2 = st.columns(2)
@@ -1279,25 +1366,30 @@ def render_review_generalities(review: dict[str, Any]) -> None:
     equipment_type = str(review.get("equipment_type") or "No definido")
     general_rows = [
         ("Tipo de equipo", equipment_type),
+        ("Activo (geodatabase)", inventory_asset_number(review.get("geodatabase_snapshot")) or None),
         ("Número de serie del equipo", review.get("equipment_serial")),
+        ("Material de la tubería", review.get("pipe_material")),
     ]
     if equipment_type == "Ultrasónico" or review.get("is_ultrasonic"):
         general_rows.extend(
             [
+                ("Modelo de transductores", review.get("transducer_model")),
                 ("Número de serie de transductores", review.get("transducer_serial")),
                 ("Circunferencia [mm]", review.get("circumference_mm")),
-                ("Espesor [mm]", review.get("wall_thickness_mm")),
+                ("Espesor de pared [mm]", review.get("wall_thickness_mm")),
+                ("Instalado en", review.get("transducer_installation")),
+                ("Delta", review.get("ultrasonic_delta")),
                 (
                     "Distancia de transductores [mm]",
                     review.get("transducer_distance_mm"),
                 ),
-                ("Material de tubería", review.get("pipe_material")),
             ]
         )
     elif equipment_type == "Electromagnético":
         general_rows.extend(
             [
                 ("Diámetro", review.get("electromagnetic_diameter")),
+                ("Circunferencia [mm]", review.get("circumference_mm")),
                 ("Factor de calibración", review.get("calibration_factor")),
             ]
         )
@@ -1370,10 +1462,14 @@ def edit_review_dialog(
         f"edit-{review_id}",
         review,
     )
+    technical_errors: list[str] = []
     equipment_fields = render_equipment_generalities(
         f"edit-{review_id}",
         control_fields["equipment_type"],
         review,
+        inventory_snapshot=review.get("geodatabase_snapshot"),
+        technical_ready=technical_schema_ready_for_form(),
+        field_errors=technical_errors,
     )
 
     st.markdown("### MEDICIÓN PUNTUAL COMPARATIVA")
@@ -1573,6 +1669,7 @@ def edit_review_dialog(
             "measurement_quality": measurement_quality,
         }
         errors = list(validate_review(validation_data).errors)
+        errors.extend(technical_errors)
         errors.extend(
             validate_review_signature(
                 reviewed_by, signed_review_date, today=local_today()
@@ -2600,8 +2697,12 @@ if page == "Revisión de equipo":
         repair_fields = render_repairs_section(
             new_form_prefix, previous if last_review else None
         )
+        technical_errors: list[str] = []
         equipment_fields = render_equipment_generalities(
-            new_form_prefix, control_fields["equipment_type"], previous
+            new_form_prefix, control_fields["equipment_type"], previous,
+            inventory_snapshot=snapshot,
+            technical_ready=technical_schema_ready_for_form(),
+            field_errors=technical_errors,
         )
 
         st.markdown("### MEDICIÓN PUNTUAL COMPARATIVA")
@@ -2839,6 +2940,7 @@ if page == "Revisión de equipo":
         }
         validation = validate_review(data)
         errors = list(validation.errors)
+        errors.extend(technical_errors)
         errors.extend(
             validate_review_signature(
                 reviewed_by, signed_review_date, today=local_today()
@@ -3173,7 +3275,14 @@ elif page == "Ficha e historial":
         "measurement_quality",
         "equipment_type",
         "equipment_serial",
+        "pipe_material",
+        "circumference_mm",
+        "wall_thickness_mm",
+        "transducer_installation",
+        "transducer_model",
         "transducer_serial",
+        "ultrasonic_delta",
+        "calibration_factor",
         "rectification_status",
         "maintenance_gel_applicable",
         "maintenance_gel_date",
