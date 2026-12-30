@@ -1968,6 +1968,12 @@ except Exception as exc:
             f"public.{settings.supabase_meters_table} haya sido alimentada con "
             "sincronizar_caudalimetros.py desde una computadora dentro de la red AyA."
         )
+    else:
+        st.info(
+            "La conexión directa a SQL requiere un controlador ODBC de Microsoft "
+            "instalado y acceso a la red AyA. Para Streamlit Cloud configure "
+            "app.data_source = 'supabase' y sincronice el inventario desde la red AyA."
+        )
     st.stop()
 
 if meters.empty:
@@ -3002,10 +3008,26 @@ else:
             status_badge("Modo demo: SQL no se consulta", "info")
         elif not settings.sql_configured:
             status_badge("No configurado", "warning")
-        elif st.button("Probar SQL Server", use_container_width=True):
-            ok, message = SqlMeterRepository(settings).ping()
-            status_badge(message, "success" if ok else "error")
-        st.caption("Normalmente se prueba dentro de la red AyA.")
+        else:
+            sql_repository = SqlMeterRepository(settings)
+            driver_ready, driver_message = sql_repository.driver_status()
+            if settings.meter_data_source == "supabase":
+                st.caption(
+                    "El inventario usa Supabase. SQL directo no es necesario "
+                    "en este entorno; la geodatabase se sincroniza desde la red AyA."
+                )
+            if not driver_ready:
+                status_badge(
+                    "Conexión SQL directa no disponible en este entorno",
+                    "error" if settings.meter_data_source == "sql" else "info",
+                )
+                st.caption(driver_message)
+            else:
+                st.caption(driver_message)
+                if st.button("Probar SQL Server", use_container_width=True):
+                    ok, message = sql_repository.ping()
+                    status_badge(message, "success" if ok else "error")
+        st.caption("La prueba SQL directa requiere acceso a la red AyA.")
 
     with inv_col:
         st.markdown("#### Supabase · inventario")
