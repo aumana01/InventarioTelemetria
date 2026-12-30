@@ -418,15 +418,24 @@ def validate_review(data: Mapping[str, Any]) -> ValidationResult:
         labels = {
             "circumference_mm": "circunferencia",
             "wall_thickness_mm": "espesor",
-            "transducer_distance_mm": "distancia de transductores",
         }
         for key, label in labels.items():
             try:
                 value = float(data.get(key) or 0)
             except (TypeError, ValueError):
                 value = 0
-            if value <= 0:
+            if not math.isfinite(value) or value <= 0:
                 errors.append(f"La {label} debe ser mayor que cero para un equipo ultrasónico.")
+
+        # La distancia puede omitirse o ser cero cuando no se dispone del dato.
+        distance = data.get("transducer_distance_mm")
+        if distance is not None and str(distance).strip():
+            try:
+                distance_value = float(distance)
+            except (TypeError, ValueError):
+                distance_value = float("nan")
+            if not math.isfinite(distance_value) or distance_value < 0:
+                errors.append("La distancia de transductores debe ser cero o mayor, o dejarse sin registrar.")
 
     quality = data.get("measurement_quality")
     if rectification == "Sí, con medición simultánea":
