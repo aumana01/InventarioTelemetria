@@ -53,16 +53,21 @@ class SupabaseMeterRepository:
         while True:
             result = (
                 self.client.table(self.table_name)
-                .select("*")
+                .select("*", count="exact")
                 .order("equipment_key")
                 .range(start, start + page_size - 1)
                 .execute()
             )
             batch = getattr(result, "data", None) or []
-            rows.extend(batch)
-            if len(batch) < page_size:
+            if not batch:
                 break
-            start += page_size
+            rows.extend(batch)
+            # PostgREST puede limitar la respuesta a menos filas que el
+            # tamaño solicitado. Avanzar por las filas efectivamente recibidas.
+            start += len(batch)
+            total = getattr(result, "count", None)
+            if total is not None and start >= total:
+                break
 
         # Cada ejecución del sincronizador asigna el mismo synced_at a todo el lote.
         # Conservamos únicamente el lote más reciente para evitar que registros
