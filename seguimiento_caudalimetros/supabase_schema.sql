@@ -91,6 +91,7 @@ create table if not exists public.caudalimetro_revisiones (
 
     equipment_type text not null default 'No definido',
     equipment_serial text,
+    other_asset_number text,
     transducer_serial text,
     transducer_installation text check (transducer_installation in ('V', 'Z')),
     transducer_model text,
@@ -227,6 +228,7 @@ alter table public.caudalimetro_revisiones
     add column if not exists repair_permanent_replacement boolean not null default false,
     add column if not exists equipment_type text not null default 'No definido',
     add column if not exists equipment_serial text,
+    add column if not exists other_asset_number text,
     add column if not exists transducer_serial text,
     add column if not exists transducer_installation text check (transducer_installation in ('V', 'Z')),
     add column if not exists transducer_model text,
