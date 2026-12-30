@@ -141,7 +141,7 @@ server = "SERVIDOR_SQL_INTERNO"
 database = "GIS_RME"
 username = "USUARIO_SQL"
 password = "CONTRASENA_SQL"
-driver = "ODBC Driver 13 for SQL Server"
+driver = "auto"
 schema = "AYA"
 table = "MSG_Medidores_de_Caudal"
 key_field = "Código_Caudalimetro"
@@ -189,7 +189,25 @@ Ejecute:
 streamlit run app.py
 ```
 
-En este modo sí se requiere el driver ODBC configurado.
+En este modo sí se requiere un driver ODBC de Microsoft para SQL Server instalado
+en el equipo que ejecuta Python (preferentemente 18 o 17). Con `driver = "auto"`,
+el aplicativo detecta los drivers registrados y selecciona uno disponible. Una
+versión configurada explícitamente se prioriza si está instalada; si no puede
+cargarse, se prueba otra versión de Microsoft disponible. No se reintentan errores
+de credenciales, red ni certificados con otros drivers.
+
+Para consultar los controladores instalados en el equipo:
+
+```bash
+python -c "import pyodbc; print(pyodbc.drivers())"
+```
+
+Si no aparece ningún driver Microsoft ODBC para SQL Server, debe instalarlo en
+ese equipo. Instalar `pyodbc` con pip no instala el controlador de Microsoft.
+En Streamlit Cloud, mantenga `data_source = "supabase"`: la ausencia de ODBC
+en el servidor web no impide consultar un inventario Supabase sincronizado.
+El diagnóstico distingue la disponibilidad del controlador local de la prueba
+real de conexión SQL a través de la red AyA.
 
 ## 5. Valores de data_source
 
