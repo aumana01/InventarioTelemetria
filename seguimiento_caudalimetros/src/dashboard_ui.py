@@ -119,6 +119,8 @@ def render_dashboard(
                 "Estado inventario": _choose(a1, "Estado en inventario", frame, "Estado inventario"),
                 "Gráfico": _choose(a2, "Estado del gráfico", frame, "Gráfico"),
                 "ID equipo": _choose(a3, "Código de equipo", frame, "ID equipo"),
+                "Material de tubería": _choose(a1, "Material de tubería", frame, "Material de tubería"),
+                "Instalado en": _choose(a2, "Instalación V/Z", frame, "Instalado en"),
             })
             if detail:
                 selections["Categoría"] = _choose(a1, "Mantenimiento / reparación / control", frame, "Categoría")
