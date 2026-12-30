@@ -23,6 +23,8 @@ from src.core import (
     TRANSDUCER_INSTALLATIONS,
     NEW_TECHNICAL_FIELDS,
     inventory_asset_number,
+    asset_update_required,
+    ASSET_UPDATE_WARNING,
     pipe_material_choices,
     parse_optional_decimal,
     system_display_label,
@@ -178,6 +180,21 @@ def technical_schema_ready_for_form() -> bool:
         return load_technical_schema_ready(settings)
     except Exception:
         st.warning("No fue posible comprobar las columnas técnicas nuevas en Supabase.")
+        return False
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def load_other_asset_schema_ready(current_settings: Settings) -> bool:
+    return get_supabase_repo(current_settings).other_asset_schema_ready()
+
+
+def other_asset_schema_ready_for_form() -> bool:
+    if settings.demo_mode or not settings.supabase_configured:
+        return True
+    try:
+        return load_other_asset_schema_ready(settings)
+    except Exception:
+        st.warning("No fue posible comprobar la columna Otro N.º de activo en Supabase.")
         return False
 
 
@@ -1053,13 +1070,15 @@ def render_equipment_generalities(
     *,
     inventory_snapshot: dict[str, Any] | None = None,
     technical_ready: bool = True,
+    other_asset_ready: bool = True,
     field_errors: list[str] | None = None,
 ) -> dict[str, Any]:
     current = current or {}
     st.markdown("### GENERALIDADES DEL EQUIPO")
+    nis = inventory_asset_number(inventory_snapshot)
     st.text_input(
         "Activo (geodatabase)",
-        value=inventory_asset_number(inventory_snapshot) or "Sin activo registrado",
+        value=nis or "Sin activo registrado",
         disabled=True,
         key=f"{prefix}-inventory-asset",
     )
@@ -1080,6 +1099,27 @@ def render_equipment_generalities(
         "insertion_depth": None,
         "insertion_diameter": None,
     }
+
+    if other_asset_ready:
+        previous_other = str(current.get("other_asset_number") or "").strip()
+        # En una revisión nueva, dejar de precargar una discrepancia ya resuelta
+        # por la sincronización del NIS. Las fichas históricas se conservan.
+        if prefix.startswith("new-") and not asset_update_required(nis, previous_other):
+            previous_other = ""
+        other = st.text_input(
+            "Otro N.º de activo",
+            value=previous_other,
+            placeholder="Ingrese el N.º de activo encontrado si es diferente al NIS",
+            help=ASSET_UPDATE_WARNING,
+            key=f"{prefix}-other-asset-number",
+        ).strip()
+        payload["other_asset_number"] = other or None
+        if asset_update_required(nis, other):
+            st.warning(ASSET_UPDATE_WARNING)
+    else:
+        st.caption(
+            "Otro N.º de activo requiere ejecutar migration_20261230_other_asset.sql en Supabase."
+        )
 
     if technical_ready:
         payload.update({field: None for field in NEW_TECHNICAL_FIELDS})
@@ -1367,6 +1407,7 @@ def render_review_generalities(review: dict[str, Any]) -> None:
     general_rows = [
         ("Tipo de equipo", equipment_type),
         ("Activo (geodatabase)", inventory_asset_number(review.get("geodatabase_snapshot")) or None),
+        ("Otro N.º de activo", review.get("other_asset_number")),
         ("Número de serie del equipo", review.get("equipment_serial")),
         ("Material de la tubería", review.get("pipe_material")),
     ]
@@ -1410,6 +1451,12 @@ def render_review_generalities(review: dict[str, Any]) -> None:
                 ("Diámetro", review.get("insertion_diameter")),
             ]
         )
+
+    if asset_update_required(
+        inventory_asset_number(review.get("geodatabase_snapshot")),
+        review.get("other_asset_number"),
+    ):
+        st.warning("Discrepancia registrada en esta revisión: " + ASSET_UPDATE_WARNING)
 
     st.dataframe(
         pd.DataFrame(general_rows, columns=["Campo", "Valor"]),
@@ -1469,6 +1516,7 @@ def edit_review_dialog(
         review,
         inventory_snapshot=review.get("geodatabase_snapshot"),
         technical_ready=technical_schema_ready_for_form(),
+        other_asset_ready=other_asset_schema_ready_for_form(),
         field_errors=technical_errors,
     )
 
@@ -2702,6 +2750,7 @@ if page == "Revisión de equipo":
             new_form_prefix, control_fields["equipment_type"], previous,
             inventory_snapshot=snapshot,
             technical_ready=technical_schema_ready_for_form(),
+            other_asset_ready=other_asset_schema_ready_for_form(),
             field_errors=technical_errors,
         )
 
@@ -3275,6 +3324,7 @@ elif page == "Ficha e historial":
         "measurement_quality",
         "equipment_type",
         "equipment_serial",
+        "other_asset_number",
         "pipe_material",
         "circumference_mm",
         "wall_thickness_mm",
