@@ -112,6 +112,20 @@ no cambia las revisiones existentes. Si todavía no se ejecuta, los tres nuevos
 campos permanecen deshabilitados en el formulario y se conserva el guardado
 de las demás columnas, sin enviar campos inexistentes a Supabase.
 
+### Otro N.º de activo en la revisión
+
+Ejecute `migration_20261230_other_asset.sql` en Supabase → SQL Editor para
+habilitar la columna opcional `other_asset_number`. El formulario conserva
+NIS de geodatabase como campo de solo lectura y permite registrar otro número
+de activo detectado en campo. Si difiere de NIS (o NIS está vacío), advierte que
+debe actualizarse el N.º de activo de la geodatabase. No escribe en SQL.
+La discrepancia aparece en ficha, historial, Dashboard y CSV; el filtro
+"Actualización de activo en geodatabase" permite localizar pendientes. Cuando
+el NIS sincronizado coincide con el otro activo, el pendiente del Dashboard
+se resuelve sin alterar la evidencia histórica. La nueva revisión no arrastra
+una discrepancia ya resuelta. Si la migración aún no se ejecuta, el resto del
+formulario puede seguir guardándose.
+
 ## 2. Secrets para Streamlit Cloud
 
 En **Streamlit Community Cloud → App → Settings → Secrets** use, como mínimo:
