@@ -8,7 +8,8 @@ from unittest import TestCase
 
 from src.core import (
     NEW_TECHNICAL_FIELDS, PIPE_MATERIALS, TRANSDUCER_INSTALLATIONS,
-    inventory_asset_number, parse_optional_decimal, pipe_material_choices,
+    inventory_asset_number, asset_update_required, ASSET_UPDATE_WARNING,
+    parse_optional_decimal, pipe_material_choices,
     review_prefill_values,
 )
 from src.dashboard import build_dashboard_tables
@@ -27,6 +28,9 @@ class FakeUI:
         pass
 
     def info(self, *_args, **_kwargs):
+        pass
+
+    def caption(self, *_args, **_kwargs):
         pass
 
     def warning(self, message):
@@ -48,7 +52,8 @@ class FakeUI:
         return kwargs["options"][kwargs["index"]]
 
 
-def render_form(equipment_type, values, *, technical_ready=True):
+def render_form(equipment_type, values, *, technical_ready=True,
+                other_asset_ready=True, prefix="test", nis="1234"):
     path = Path(__file__).resolve().parents[1] / "app.py"
     tree = ast.parse(path.read_text(encoding="utf-8"))
     function = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
@@ -58,13 +63,16 @@ def render_form(equipment_type, values, *, technical_ready=True):
               TRANSDUCER_INSTALLATIONS=TRANSDUCER_INSTALLATIONS,
               NEW_TECHNICAL_FIELDS=NEW_TECHNICAL_FIELDS,
               inventory_asset_number=inventory_asset_number,
+              asset_update_required=asset_update_required,
+              ASSET_UPDATE_WARNING=ASSET_UPDATE_WARNING,
               pipe_material_choices=pipe_material_choices,
               parse_optional_decimal=parse_optional_decimal)
     exec(compile(ast.Module(body=[function], type_ignores=[]), str(path), "exec"), ns)
     errors = []
     payload = ns["render_equipment_generalities"](
-        "test", equipment_type, values, inventory_snapshot={"NIS": "1234", "ACTIVO": "OTRO"},
-        technical_ready=technical_ready, field_errors=errors,
+        prefix, equipment_type, values, inventory_snapshot={"NIS": nis, "ACTIVO": "OTRO"},
+        technical_ready=technical_ready, other_asset_ready=other_asset_ready,
+        field_errors=errors,
     )
     return payload, ui, errors
 
@@ -156,6 +164,64 @@ class TechnicalFieldsTests(TestCase):
         inventory[0]["NIS"] = None
         current, _ = build_dashboard_tables(inventory, reviews)
         self.assertEqual(current.iloc[0]["Activo"], "")
+
+    def test_other_asset_is_recorded_with_warning_without_replacing_nis(self):
+        payload, ui, errors = render_form("Electromagnético", {
+            "other_asset_number": "000987"
+        })
+        self.assertEqual(payload["other_asset_number"], "000987")
+        self.assertEqual(ui.widgets["Activo (geodatabase)"]["value"], "1234")
+        self.assertTrue(ui.widgets["Activo (geodatabase)"]["disabled"])
+        self.assertIn(ASSET_UPDATE_WARNING, ui.warnings)
+        self.assertFalse(errors)
+
+    def test_asset_difference_clears_only_for_new_revision_when_nis_matches(self):
+        values = {"other_asset_number": "000987"}
+        payload, ui, _ = render_form("Ultrasónico", values, prefix="new-FM", nis="000987")
+        self.assertIsNone(payload["other_asset_number"])
+        self.assertNotIn(ASSET_UPDATE_WARNING, ui.warnings)
+        historical, _, _ = render_form("Ultrasónico", values, prefix="edit-R", nis="000987")
+        self.assertEqual(historical["other_asset_number"], "000987")
+        self.assertTrue(asset_update_required(None, "000987"))
+        self.assertFalse(asset_update_required("000987", "000987"))
+
+    def test_other_asset_old_schema_preserves_ordinary_saves(self):
+        payload, ui, _ = render_form("Electromagnético", {"other_asset_number": "987"},
+                                      other_asset_ready=False)
+        self.assertNotIn("other_asset_number", payload)
+        self.assertNotIn("Otro N.º de activo", ui.widgets)
+        self.assertEqual(ui.widgets["Activo (geodatabase)"]["value"], "1234")
+
+    def test_dashboard_reports_pending_until_current_nis_matches(self):
+        inventory = [{"ID equipo": "FM-1", "Equipo": "Prueba", "NIS": "1234"}]
+        reviews = [{"id": "r", "equipment_key": "FM-1", "equipment_type": "Ultrasónico",
+                    "reviewed_at": "2026-12-30T10:00:00Z", "other_asset_number": "000987",
+                    "geodatabase_snapshot": {"NIS": "1234"}}]
+        summary, _ = build_dashboard_tables(inventory, reviews)
+        self.assertEqual(summary.iloc[0]["Actualizar NIS"], "Pendiente")
+        self.assertEqual(summary.iloc[0]["Otro N.º de activo"], "000987")
+        inventory[0]["NIS"] = "000987"
+        current, _ = build_dashboard_tables(inventory, reviews)
+        self.assertEqual(current.iloc[0]["Actualizar NIS"], "Coincide")
+        historical, _ = build_dashboard_tables(inventory, reviews, history=True)
+        self.assertEqual(historical.iloc[0]["Actualizar NIS"], "Pendiente")
+
+    def test_other_asset_schema_probe_independent_of_other_migration(self):
+        class Query:
+            def select(self, columns):
+                assert columns == "other_asset_number"
+                return self
+
+            def limit(self, count):
+                return self
+
+            def execute(self):
+                return SimpleNamespace(data=[])
+
+        repo = object.__new__(SupabaseReviewRepository)
+        repo.table_name = "caudalimetro_revisiones"
+        repo.client = SimpleNamespace(table=lambda _: Query())
+        self.assertTrue(repo.other_asset_schema_ready())
 
     def test_schema_probe_handles_old_schema_and_current_schema(self):
         class FakeMissing(Exception):
