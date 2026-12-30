@@ -150,6 +150,16 @@ def inventory_asset_number(snapshot: Mapping[str, Any] | None) -> str:
     return ""
 
 
+ASSET_UPDATE_WARNING = "Se debe actualizar el N.º de activo en la geodatabase (campo NIS)."
+
+
+def asset_update_required(geodatabase_asset: Any, other_asset: Any) -> bool:
+    """Distingue un activo registrado en campo del NIS oficial."""
+    other = str(other_asset or "").strip()
+    nis = str(geodatabase_asset or "").strip()
+    return bool(other and other.casefold() != nis.casefold())
+
+
 def pipe_material_choices(value: Any) -> tuple[list[str], str]:
     """Normaliza materiales conocidos; conserva valores históricos fuera del catálogo."""
     saved = str(value or "").strip()
