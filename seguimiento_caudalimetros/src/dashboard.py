@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from src.core import add_months, inventory_asset_number, maintenance_due_status, parse_optional_date
+from src.core import add_months, asset_update_required, inventory_asset_number, maintenance_due_status, parse_optional_date
 
 LOCAL_ZONE = ZoneInfo("America/Costa_Rica")
 RED = "🔴 Rojo"
@@ -54,7 +54,7 @@ TELEMETRY_ASPECTS = tuple(
 )
 
 META_COLUMNS = ["Registro", "ID equipo", "Sistema", "Equipo", "Tipo de equipo", "Serie",
-                "Activo", "Material de tubería", "Circunferencia (mm)", "Espesor de pared (mm)",
+                "Activo", "Otro N.º de activo", "Actualizar NIS", "Material de tubería", "Circunferencia (mm)", "Espesor de pared (mm)",
                 "Instalado en", "Modelo de transductores", "Serie de transductores",
                 "Delta", "Factor de calibración", "Estado inventario", "Fecha de revisión", "Último mantenimiento", "Revisado por",
                 "Modalidad de medición", "Caudal puntual (L/s)",
@@ -166,6 +166,8 @@ def build_dashboard_tables(inventory: Iterable[Mapping[str, Any]], reviews: Iter
         equipment_type = _type(review, meter or snapshot)
         ultrasonic = equipment_type == "Ultrasónico"
         electromagnetic = equipment_type == "Electromagnético"
+        nis = inventory_asset_number(snapshot if history or not meter else meter)
+        other_asset = _text(review.get("other_asset_number"))
         meta = {
             "Registro": _text(review.get("id"), f"sin-revision-{index}"),
             "ID equipo": key,
@@ -175,7 +177,10 @@ def build_dashboard_tables(inventory: Iterable[Mapping[str, Any]], reviews: Iter
                              "Nombre", default=_text(review.get("equipment_label"), key))),
             "Tipo de equipo": equipment_type,
             "Serie": _text(review.get("equipment_serial"), "Sin serie"),
-            "Activo": inventory_asset_number(snapshot if history or not meter else meter),
+            "Activo": nis,
+            "Otro N.º de activo": other_asset,
+            "Actualizar NIS": ("Pendiente" if asset_update_required(nis, other_asset)
+                               else "Coincide" if other_asset else "Sin discrepancia registrada"),
             "Material de tubería": _text(review.get("pipe_material")),
             "Circunferencia (mm)": review.get("circumference_mm") if ultrasonic or electromagnetic else None,
             "Espesor de pared (mm)": review.get("wall_thickness_mm") if ultrasonic else None,
