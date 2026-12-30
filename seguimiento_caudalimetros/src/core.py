@@ -3,6 +3,7 @@ from __future__ import annotations
 import calendar
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -121,6 +122,50 @@ EQUIPMENT_TYPE_VALUES = (
     "Canal Abierto",
     "Inserción",
 )
+PIPE_MATERIALS = ("PEAD", "PVC", "HD", "HF", "Acero", "Asbesto", "PEX", "Concreto")
+TRANSDUCER_INSTALLATIONS = ("V", "Z")
+NEW_TECHNICAL_FIELDS = ("transducer_installation", "transducer_model", "ultrasonic_delta")
+
+
+def inventory_asset_number(snapshot: Mapping[str, Any] | None) -> str:
+    """Devuelve el activo registrado en la geodatabase, sin crear otro identificador."""
+    snapshot = snapshot or {}
+    def normalized_key(key: Any) -> str:
+        text = unicodedata.normalize("NFKD", str(key).lower())
+        return re.sub(r"[^a-z0-9]", "", text)
+
+    by_name = {normalized_key(key): value for key, value in snapshot.items()}
+    for key in ("activo", "numeroactivo", "numactivo", "nactivo",
+                "codigoactivo", "activofijo", "numeroactivofijo"):
+        value = by_name.get(key)
+        if value is not None and str(value).strip().lower() not in {"", "nan", "none", "null", "<na>"}:
+            return str(value).strip()
+    return ""
+
+
+def pipe_material_choices(value: Any) -> tuple[list[str], str]:
+    """Normaliza materiales conocidos; conserva valores históricos fuera del catálogo."""
+    saved = str(value or "").strip()
+    current = next((v for v in PIPE_MATERIALS if v.casefold() == saved.casefold()), saved)
+    options = ["", *PIPE_MATERIALS]
+    if current and current not in options:
+        options.append(current)
+    return options, current
+
+
+def parse_optional_decimal(value: Any) -> float | None:
+    """Número opcional con punto o coma decimal; incluye cero y valores negativos."""
+    if value is None or not str(value).strip():
+        return None
+    try:
+        parsed = float(str(value).strip().replace(",", "."))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Ingrese un número válido (por ejemplo, -1,07).") from exc
+    if not math.isfinite(parsed):
+        raise ValueError("Ingrese un número finito.")
+    return parsed
+
+
 MAX_HTML_BYTES = 10 * 1024 * 1024
 
 
