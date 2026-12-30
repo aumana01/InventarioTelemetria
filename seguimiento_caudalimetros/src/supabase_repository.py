@@ -8,7 +8,7 @@ from uuid import uuid4
 import pandas as pd
 
 from .config import Settings
-from .core import latest_equipment_control_values, safe_filename, snapshot_from_row
+from .core import NEW_TECHNICAL_FIELDS, latest_equipment_control_values, safe_filename, snapshot_from_row
 
 
 def _client(settings: Settings):
@@ -178,6 +178,23 @@ class SupabaseReviewRepository:
         self.client = _client(settings)
         self.table_name = settings.supabase_table
         self.bucket = settings.supabase_bucket
+
+    def technical_schema_ready(self) -> bool:
+        """Comprueba columnas nuevas incluso si la tabla todavía está vacía."""
+        try:
+            self.client.table(self.table_name).select(
+                ",".join(NEW_TECHNICAL_FIELDS)
+            ).limit(1).execute()
+            return True
+        except Exception as exc:
+            code = str(getattr(exc, "code", ""))
+            message = str(exc).lower()
+            if code in {"42703", "PGRST204"} or (
+                any(field in message for field in NEW_TECHNICAL_FIELDS)
+                and ("does not exist" in message or "schema cache" in message)
+            ):
+                return False
+            raise
 
     def insert_review(self, payload: dict[str, Any]) -> dict[str, Any]:
         result = self.client.table(self.table_name).insert(payload).execute()
