@@ -221,4 +221,13 @@ class SqlMeterRepository:
                 cursor.fetchone()
             return True, "Conexión SQL correcta."
         except Exception as exc:
+            state = str(exc.args[0]) if exc.args else ""
+            if state in {"HYT00", "HYT01"}:
+                return False, (
+                    f"SQL ({state}): tiempo de espera agotado al conectar. "
+                    "El controlador ODBC está disponible, pero no se completó "
+                    "la conexión con el servidor. Compruebe acceso a la red AyA, "
+                    "servidor/instancia, puerto y firewall desde el equipo que ejecuta Python. "
+                    "Si la fuente activa es Supabase, compruebe el inventario por separado."
+                )
             return False, f"SQL: {type(exc).__name__}: {exc}"
