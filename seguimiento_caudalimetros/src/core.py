@@ -128,17 +128,24 @@ NEW_TECHNICAL_FIELDS = ("transducer_installation", "transducer_model", "ultrason
 
 
 def inventory_asset_number(snapshot: Mapping[str, Any] | None) -> str:
-    """Devuelve el activo registrado en la geodatabase, sin crear otro identificador."""
+    """El activo corresponde a NIS de la geodatabase; conserva alias históricos sin NIS."""
     snapshot = snapshot or {}
     def normalized_key(key: Any) -> str:
         text = unicodedata.normalize("NFKD", str(key).lower())
         return re.sub(r"[^a-z0-9]", "", text)
 
     by_name = {normalized_key(key): value for key, value in snapshot.items()}
-    for key in ("activo", "numeroactivo", "numactivo", "nactivo",
-                "codigoactivo", "activofijo", "numeroactivofijo"):
+    # NIS es el campo oficial de Activo. Si está presente pero vacío,
+    # no sustituirlo por otro atributo (podría ser un identificador distinto).
+    keys = ("nis",) if "nis" in by_name else (
+        "activo", "numeroactivo", "numactivo", "nactivo",
+        "codigoactivo", "activofijo", "numeroactivofijo",
+    )
+    for key in keys:
         value = by_name.get(key)
         if value is not None and str(value).strip().lower() not in {"", "nan", "none", "null", "<na>"}:
+            if isinstance(value, (float, Decimal)) and math.isfinite(value) and value == int(value):
+                return str(int(value))
             return str(value).strip()
     return ""
 
