@@ -126,6 +126,13 @@ se resuelve sin alterar la evidencia histórica. La nueva revisión no arrastra
 una discrepancia ya resuelta. Si la migración aún no se ejecuta, el resto del
 formulario puede seguir guardándose.
 
+### Distancia de transductores opcional
+
+Ejecute `migration_20261230_optional_transducer_distance.sql` en Supabase para
+permitir distancia de transductores sin registrar (NULL) o cero. Las distancias
+negativas siguen sin permitirse y se conservan las validaciones existentes de
+circunferencia y espesor. La migración no cambia las revisiones guardadas.
+
 ## 2. Secrets para Streamlit Cloud
 
 En **Streamlit Community Cloud → App → Settings → Secrets** use, como mínimo:
