@@ -1162,9 +1162,12 @@ def render_equipment_generalities(
             key=f"{prefix}-wall-thickness",
         )
         distance = u3.number_input(
-            "Distancia de transductores [mm]",
+            "Distancia de transductores [mm] (opcional)",
             min_value=0.0,
-            value=float(current.get("transducer_distance_mm") or 0),
+            value=(float(current["transducer_distance_mm"])
+                   if current.get("transducer_distance_mm") is not None else None),
+            placeholder="Sin dato o 0",
+            help="Puede dejarse vacía o registrar 0 si no se conoce la distancia.",
             step=0.1,
             format="%.2f",
             key=f"{prefix}-transducer-distance",
@@ -1885,6 +1888,8 @@ def edit_review_dialog(
             st.rerun()
         except Exception as exc:
             st.error(f"No fue posible actualizar la revisión: {exc}")
+            if "caudalimetro_ultrasonic_values_chk" in str(exc):
+                st.info("Si la distancia de transductores está vacía o en cero, ejecute migration_20261230_optional_transducer_distance.sql en Supabase.")
 
 
 @st.dialog("Eliminar revisión")
@@ -3130,6 +3135,8 @@ if page == "Revisión de equipo":
                     st.rerun()
                 except Exception as exc:
                     st.error(f"No fue posible guardar la revisión: {exc}")
+                    if "caudalimetro_ultrasonic_values_chk" in str(exc):
+                        st.info("Si la distancia de transductores está vacía o en cero, ejecute migration_20261230_optional_transducer_distance.sql en Supabase.")
 
 
 elif page == "Ficha e historial":
