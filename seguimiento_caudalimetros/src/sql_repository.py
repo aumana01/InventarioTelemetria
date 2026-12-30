@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Iterable
 
 import pandas as pd
 from pyproj import Transformer
@@ -10,6 +10,50 @@ from .config import Settings
 
 if TYPE_CHECKING:
     import pyodbc
+
+
+# Los drivers de Microsoft comparten la sintaxis de conexión SQL Server.
+# No se prueban drivers genéricos (p. ej. FreeTDS) automáticamente.
+_SQL_DRIVER_PREFERENCE = (
+    "ODBC Driver 18 for SQL Server",
+    "ODBC Driver 17 for SQL Server",
+    "ODBC Driver 13 for SQL Server",
+    "ODBC Driver 11 for SQL Server",
+)
+
+
+def sql_driver_candidates(configured: str, installed: Iterable[str]) -> list[str]:
+    """Respeta el driver configurado si existe; si no, usa uno Microsoft disponible."""
+    by_name = {name.casefold(): name for name in installed}
+    preferred = configured.strip().strip("{}").strip()
+    requested = [] if preferred.casefold() in {"", "auto"} else [preferred]
+    candidates = []
+    for name in [*requested, *_SQL_DRIVER_PREFERENCE]:
+        actual = by_name.get(name.casefold())
+        if actual and actual not in candidates:
+            candidates.append(actual)
+    return candidates
+
+
+def _missing_driver_error(installed: list[str]) -> RuntimeError:
+    available = ", ".join(installed) or "ninguno"
+    return RuntimeError(
+        "No hay un controlador ODBC de SQL Server utilizable en este servidor "
+        f"(controladores registrados: {available}). Instale Microsoft ODBC Driver "
+        "18 o 17 para SQL Server en el equipo que ejecuta Python. "
+        "En Streamlit Cloud, use app.data_source = 'supabase' y sincronice "
+        "el inventario desde un equipo con acceso a la red AyA."
+    )
+
+
+def _driver_library_missing(exc: Exception) -> bool:
+    # Solo se reintenta si no se pudo cargar el controlador; no si falla
+    # la autenticación, el certificado o la conexión de red.
+    message = str(exc).casefold()
+    return (
+        "can't open lib" in message
+        or "data source name not found and no default driver specified" in message
+    )
 
 
 def _quote_identifier(value: str) -> str:
@@ -79,6 +123,22 @@ class SqlMeterRepository:
 
         return table
 
+    def driver_status(self) -> tuple[bool, str]:
+        """Comprueba ODBC localmente sin intentar conectarse a la geodatabase."""
+        try:
+            import pyodbc
+        except ImportError:
+            return False, "pyodbc no está instalado en el entorno actual."
+
+        try:
+            installed = pyodbc.drivers()
+        except Exception:
+            return False, "No fue posible consultar los controladores ODBC del entorno."
+        candidates = sql_driver_candidates(self.settings.sql_driver, installed)
+        if not candidates:
+            return False, str(_missing_driver_error(installed))
+        return True, f"ODBC registrado: {candidates[0]}"
+
     def connect(self) -> "pyodbc.Connection":
         try:
             import pyodbc
@@ -88,17 +148,29 @@ class SqlMeterRepository:
         s = self.settings
         if not s.sql_configured:
             raise RuntimeError("La conexión SQL no está configurada.")
-        connection_string = (
-            f"DRIVER={{{s.sql_driver}}};"
-            f"SERVER={s.sql_server};"
-            f"DATABASE={s.sql_database};"
-            f"UID={s.sql_username};"
-            f"PWD={s.sql_password};"
-            "Encrypt=yes;"
-            "TrustServerCertificate=yes;"
-            "Connection Timeout=15;"
-        )
-        return pyodbc.connect(connection_string)
+        installed = pyodbc.drivers()
+        candidates = sql_driver_candidates(s.sql_driver, installed)
+        if not candidates:
+            raise _missing_driver_error(installed)
+
+        for driver in candidates:
+            connection_string = (
+                f"DRIVER={{{driver}}};"
+                f"SERVER={s.sql_server};"
+                f"DATABASE={s.sql_database};"
+                f"UID={s.sql_username};"
+                f"PWD={s.sql_password};"
+                "Encrypt=yes;"
+                "TrustServerCertificate=yes;"
+                "Connection Timeout=15;"
+            )
+            try:
+                return pyodbc.connect(connection_string)
+            except pyodbc.Error as exc:
+                if not _driver_library_missing(exc):
+                    raise
+
+        raise _missing_driver_error(installed)
 
     def load_meters(self) -> pd.DataFrame:
         schema = self.settings.sql_schema
