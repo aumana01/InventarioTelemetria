@@ -279,12 +279,11 @@ def meter_is_usable(
     system_column: str | None = None,
     name_column: str | None = None,
 ) -> bool:
-    """Excluye registros sin ubicación válida o sin identificación operativa."""
-    has_identity = bool(
+    """El inventario operativo no depende de la geometría del activo."""
+    return bool(
         meter_system(row, system_column)
         or meter_name(row, name_column)
     )
-    return has_identity and meter_has_valid_wgs84(row)
 
 
 def meter_matches_search(
@@ -381,8 +380,8 @@ def render_satellite_point_map(
 def render_meter_map(row: pd.Series, height: int = 500) -> None:
     lat = row.get("LATITUD")
     lon = row.get("LONGITUD")
-    if pd.isna(lat) or pd.isna(lon):
-        st.warning("El punto seleccionado no tiene coordenadas WGS84 utilizables.")
+    if not meter_has_valid_wgs84(row):
+        st.warning("Este equipo está en el inventario, pero no tiene coordenadas WGS84 válidas. Su ficha sigue disponible.")
         return
 
     label = meter_name(row) or "Caudalímetro"
@@ -411,9 +410,9 @@ def render_review_equipment_map(
     """Mapa de revisión: equipo activo destacado y caudalímetros vecinos atenuados."""
     selected_lat = selected_row.get("LATITUD")
     selected_lon = selected_row.get("LONGITUD")
-    if pd.isna(selected_lat) or pd.isna(selected_lon):
-        st.warning("El punto seleccionado no tiene coordenadas WGS84 utilizables.")
-        return
+    if not meter_has_valid_wgs84(selected_row):
+        st.warning("Este equipo está en el inventario, pero no tiene coordenadas WGS84 válidas. Puede revisar su ficha y registrar un punto de medición si dispone de coordenadas verificadas.")
+        return None
 
     selected_lat = float(selected_lat)
     selected_lon = float(selected_lon)
@@ -459,7 +458,7 @@ def render_review_equipment_map(
     for _, meter in inventory.iterrows():
         meter_lat = meter.get("LATITUD")
         meter_lon = meter.get("LONGITUD")
-        if pd.isna(meter_lat) or pd.isna(meter_lon):
+        if not meter_has_valid_wgs84(meter):
             continue
 
         meter_key = str(meter.get(key_column, ""))
@@ -583,7 +582,7 @@ def render_review_equipment_map(
     for _, meter in inventory.iterrows():
         meter_lat = meter.get("LATITUD")
         meter_lon = meter.get("LONGITUD")
-        if pd.isna(meter_lat) or pd.isna(meter_lon):
+        if not meter_has_valid_wgs84(meter):
             continue
         distance = (
             (float(meter_lat) - clicked_lat) ** 2
@@ -1956,10 +1955,217 @@ def render_graph_for_review(
     st.info("Esta revisión no tiene gráfico comparativo asociado.")
 
 
+
+def render_connection_diagnostics(
+    raw_inventory: pd.DataFrame | None = None,
+    key_column: str | None = None,
+    system_column: str | None = None,
+    name_column: str | None = None,
+) -> None:
+    st.subheader("Diagnóstico de conexiones")
+    st.write(
+        "Esta vista prueba cada dependencia por separado. No modifica la geodatabase ni las revisiones."
+    )
+    st.caption(
+        f"Fuente activa para el inventario: {settings.meter_data_source.upper()}"
+    )
+
+    sql_col, inv_col, rev_col, sp_col = st.columns(4)
+
+    with sql_col:
+        st.markdown("#### SQL Server / Geodatabase")
+        if settings.demo_mode:
+            status_badge("Modo demo: SQL no se consulta", "info")
+        elif not settings.sql_configured:
+            status_badge("No configurado", "warning")
+        else:
+            sql_repository = SqlMeterRepository(settings)
+            driver_ready, driver_message = sql_repository.driver_status()
+            if settings.meter_data_source == "supabase":
+                st.caption(
+                    "El inventario usa Supabase. SQL directo no es necesario "
+                    "en este entorno; la geodatabase se sincroniza desde la red AyA."
+                )
+            if not driver_ready:
+                status_badge(
+                    "Conexión SQL directa no disponible en este entorno",
+                    "error" if settings.meter_data_source == "sql" else "info",
+                )
+                st.caption(driver_message)
+            else:
+                st.caption(driver_message)
+                if st.button("Probar SQL Server", use_container_width=True):
+                    ok, message = sql_repository.ping()
+                    status_badge(
+                        message,
+                        "success" if ok else (
+                            "warning" if settings.meter_data_source == "supabase" else "error"
+                        ),
+                    )
+        st.caption("La prueba SQL directa requiere acceso a la red AyA.")
+
+    with inv_col:
+        st.markdown("#### Supabase · inventario")
+        if not settings.supabase_configured:
+            status_badge("No configurado", "warning")
+        elif st.button("Probar inventario", use_container_width=True):
+            ok, message = get_supabase_meter_repo(settings).ping()
+            status_badge(message, "success" if ok else "error")
+
+    with rev_col:
+        st.markdown("#### Supabase · revisiones")
+        if not settings.supabase_configured:
+            status_badge("No configurado", "warning")
+        elif st.button("Probar revisiones", use_container_width=True):
+            ok, message = get_supabase_repo(settings).ping()
+            status_badge(message, "success" if ok else "error")
+
+    with sp_col:
+        st.markdown("#### Agente SharePoint")
+        agent_status_summary = "No comprobado"
+        if not settings.supabase_configured:
+            status_badge("No es posible comprobarlo sin Supabase", "warning")
+            agent_status_summary = "Sin comprobación"
+        else:
+            try:
+                heartbeats = get_supabase_repo(settings).agent_heartbeats(
+                    active_within_seconds=180
+                )
+                active_agents = [
+                    item for item in heartbeats if item.get("active")
+                ]
+
+                if active_agents:
+                    agent = active_agents[0]
+                    host = str(agent.get("hostname") or "equipo sin nombre")
+                    age = agent.get("age_seconds")
+                    version = str(agent.get("version") or "—")
+                    status_badge(f"Agente activo · {host}", "success")
+                    if age is not None:
+                        st.caption(
+                            f"Última señal: hace {int(age)} s · Versión {version}"
+                        )
+                    else:
+                        st.caption(f"Versión {version}")
+                    agent_status_summary = f"Activo · {host}"
+                elif heartbeats:
+                    agent = heartbeats[0]
+                    host = str(agent.get("hostname") or "equipo sin nombre")
+                    age = agent.get("age_seconds")
+                    status_badge("Agente registrado, pero sin actividad reciente", "warning")
+                    if age is not None:
+                        st.caption(
+                            f"Última señal conocida: {host} · hace {int(age)} s"
+                        )
+                    else:
+                        st.caption(f"Último equipo registrado: {host}")
+                    agent_status_summary = "Registrado, inactivo"
+                else:
+                    status_badge("No se detecta un agente registrado", "warning")
+                    st.caption(
+                        "Streamlit Cloud no puede inspeccionar directamente la PC. "
+                        "La comprobación se realiza mediante la señal de vida que "
+                        "el agente publica en Supabase."
+                    )
+                    agent_status_summary = "No detectado"
+            except Exception as exc:
+                status_badge("No fue posible comprobar el agente", "error")
+                st.caption(str(exc))
+                agent_status_summary = "Error de comprobación"
+
+    st.markdown("#### Estado de configuración")
+    st.dataframe(
+        pd.DataFrame(
+            [
+                {"Componente": "Fuente activa de inventario", "Configurado": settings.meter_data_source},
+                {"Componente": "SQL Server", "Configurado": settings.sql_configured},
+                {"Componente": "Supabase", "Configurado": settings.supabase_configured},
+                {
+                    "Componente": "Tabla inventario Supabase",
+                    "Configurado": settings.supabase_meters_table,
+                },
+                {
+                    "Componente": "Agente SharePoint",
+                    "Configurado": agent_status_summary,
+                },
+                {"Componente": "Modo demo", "Configurado": settings.demo_mode},
+                {
+                    "Componente": "Contraseña de acceso",
+                    "Configurado": bool(settings.app_password),
+                },
+            ]
+        ),
+        hide_index=True,
+        width="stretch",
+    )
+
+    st.markdown("#### Verificación del inventario recibido")
+    if st.button("Recargar inventario", key="diagnostic-refresh"):
+        load_meters.clear()
+        st.rerun()
+    if raw_inventory is None:
+        st.warning("No se pudo consultar la fuente activa del inventario.")
+        return
+    if raw_inventory.empty:
+        st.warning("La fuente activa no devolvió equipos.")
+        return
+    identified = raw_inventory.apply(
+        lambda row: meter_is_usable(row, system_column, name_column), axis=1
+    )
+    mapped = raw_inventory.apply(meter_has_valid_wgs84, axis=1)
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Registros recibidos", len(raw_inventory))
+    m2.metric("Equipos identificados", int(identified.sum()))
+    m3.metric("Identificados sin ubicación", int((identified & ~mapped).sum()))
+    st.caption(
+        "Un equipo identificado permanece disponible en el selector y Dashboard aunque "
+        "no pueda ubicarse en el mapa. Esta comprobación no modifica los datos."
+    )
+    query = st.text_input(
+        "Buscar en el inventario recibido",
+        placeholder="Ej.: Tanque Pozos o Santa Ana",
+        key="diagnostic-inventory-search",
+    )
+    result_rows = []
+    for idx, row in raw_inventory.iterrows():
+        if query.strip() and not meter_matches_search(row, query, system_column, name_column):
+            continue
+        result_rows.append({
+            "ID equipo": str(row.get(key_column, "")) if key_column else "",
+            "Sistema": meter_system(row, system_column) or "Sin sistema",
+            "Equipo": meter_name(row, name_column) or "Sin nombre",
+            "En inventario operativo": "Sí" if identified.loc[idx] else "No: sin nombre ni sistema",
+            "Ubicación WGS84": "Válida" if mapped.loc[idx] else "Sin coordenadas válidas",
+        })
+    if result_rows:
+        st.dataframe(pd.DataFrame(result_rows), hide_index=True, width="stretch")
+    else:
+        st.info(
+            "No hay coincidencias en la fuente activa. Si el equipo existe en SQL, "
+            "verifique la sincronización desde la red AyA."
+        )
+
+
+st.sidebar.title("Seguimiento de Caudalímetros")
+if settings.demo_mode:
+    st.sidebar.warning("Modo demostración activo.")
+else:
+    st.sidebar.info(
+        f"Fuente de inventario: {settings.meter_data_source.upper()}"
+    )
+
+page = st.sidebar.radio(
+    "Vista",
+    ["Revisión de equipo", "Ficha e historial", "Dashboard", "Diagnóstico"],
+)
+
 try:
     with st.spinner("Cargando inventario de caudalímetros..."):
         meters = load_meters(settings)
 except Exception as exc:
+    if page == "Diagnóstico":
+        render_connection_diagnostics()
+        st.stop()
     st.error("No fue posible cargar el inventario de caudalímetros.")
     st.exception(exc)
     if settings.meter_data_source == "supabase":
@@ -1977,30 +2183,26 @@ except Exception as exc:
     st.stop()
 
 if meters.empty:
+    if page == "Diagnóstico":
+        render_connection_diagnostics(meters)
+        st.stop()
     if settings.meter_data_source == "supabase":
         st.warning(
             "Supabase todavía no contiene caudalímetros. Ejecute "
             "sincronizar_caudalimetros.py desde una computadora con acceso al SQL de AyA."
         )
     else:
-        st.warning("La consulta SQL no devolvió caudalímetros con geometría.")
+        st.warning("La consulta SQL no devolvió caudalímetros.")
     st.stop()
 
-key_column = determine_key_column_from_frame(meters, settings.sql_key_field)
 meters = meters.reset_index(drop=True)
-
-st.sidebar.title("Seguimiento de Caudalímetros")
-if settings.demo_mode:
-    st.sidebar.warning("Modo demostración activo.")
-else:
-    st.sidebar.info(
-        f"Fuente de inventario: {settings.meter_data_source.upper()}"
-    )
-
-page = st.sidebar.radio(
-    "Vista",
-    ["Revisión de equipo", "Ficha e historial", "Dashboard", "Diagnóstico"],
-)
+try:
+    key_column = determine_key_column_from_frame(meters, settings.sql_key_field)
+except ValueError:
+    if page == "Diagnóstico":
+        key_column = None
+    else:
+        raise
 
 columns = [str(column) for column in meters.columns]
 system_column = find_column(
@@ -2041,6 +2243,10 @@ name_column = find_column(
     ],
 )
 
+if page == "Diagnóstico":
+    render_connection_diagnostics(meters, key_column, system_column, name_column)
+    st.stop()
+
 raw_meter_count = len(meters)
 usable_mask = meters.apply(
     lambda row: meter_is_usable(
@@ -2055,16 +2261,21 @@ excluded_meter_count = raw_meter_count - len(meters)
 
 if meters.empty:
     st.warning(
-        "El inventario no contiene caudalímetros utilizables con nombre/sistema "
-        "y coordenadas WGS84 válidas."
+        "El inventario no contiene caudalímetros identificados por nombre o sistema."
     )
     st.stop()
 
 if excluded_meter_count:
     st.sidebar.caption(
         f"Inventario operativo: {len(meters)} equipo(s) · "
-        f"{excluded_meter_count} registro(s) omitido(s) por identificación "
-        "o coordenadas inválidas."
+        f"{excluded_meter_count} registro(s) omitido(s) por falta de identificación."
+    )
+
+unmapped_count = int((~meters.apply(meter_has_valid_wgs84, axis=1)).sum())
+if unmapped_count:
+    st.sidebar.caption(
+        f"{unmapped_count} equipo(s) sin ubicación WGS84 válida; "
+        "sus fichas están disponibles."
     )
 
 if page == "Dashboard":
@@ -2454,7 +2665,7 @@ if page == "Revisión de equipo":
             if register_measurement_point:
                 meter_lat = selected_row.get("LATITUD")
                 meter_lon = selected_row.get("LONGITUD")
-                if pd.notna(meter_lat) and pd.notna(meter_lon):
+                if meter_has_valid_wgs84(selected_row):
                     st.caption(
                         f"Referencia del macromedidor: {float(meter_lat):.6f}, "
                         f"{float(meter_lon):.6f}. Ingrese abajo el punto real de la medición."
@@ -2989,137 +3200,3 @@ elif page == "Ficha e historial":
     ]
     existing = [column for column in wanted if column in history.columns]
     st.dataframe(history[existing], hide_index=True, width="stretch")
-
-
-else:
-    st.subheader("Diagnóstico de conexiones")
-    st.write(
-        "Esta vista prueba cada dependencia por separado. No modifica la geodatabase ni las revisiones."
-    )
-    st.caption(
-        f"Fuente activa para el inventario: {settings.meter_data_source.upper()}"
-    )
-
-    sql_col, inv_col, rev_col, sp_col = st.columns(4)
-
-    with sql_col:
-        st.markdown("#### SQL Server / Geodatabase")
-        if settings.demo_mode:
-            status_badge("Modo demo: SQL no se consulta", "info")
-        elif not settings.sql_configured:
-            status_badge("No configurado", "warning")
-        else:
-            sql_repository = SqlMeterRepository(settings)
-            driver_ready, driver_message = sql_repository.driver_status()
-            if settings.meter_data_source == "supabase":
-                st.caption(
-                    "El inventario usa Supabase. SQL directo no es necesario "
-                    "en este entorno; la geodatabase se sincroniza desde la red AyA."
-                )
-            if not driver_ready:
-                status_badge(
-                    "Conexión SQL directa no disponible en este entorno",
-                    "error" if settings.meter_data_source == "sql" else "info",
-                )
-                st.caption(driver_message)
-            else:
-                st.caption(driver_message)
-                if st.button("Probar SQL Server", use_container_width=True):
-                    ok, message = sql_repository.ping()
-                    status_badge(message, "success" if ok else "error")
-        st.caption("La prueba SQL directa requiere acceso a la red AyA.")
-
-    with inv_col:
-        st.markdown("#### Supabase · inventario")
-        if not settings.supabase_configured:
-            status_badge("No configurado", "warning")
-        elif st.button("Probar inventario", use_container_width=True):
-            ok, message = get_supabase_meter_repo(settings).ping()
-            status_badge(message, "success" if ok else "error")
-
-    with rev_col:
-        st.markdown("#### Supabase · revisiones")
-        if not settings.supabase_configured:
-            status_badge("No configurado", "warning")
-        elif st.button("Probar revisiones", use_container_width=True):
-            ok, message = get_supabase_repo(settings).ping()
-            status_badge(message, "success" if ok else "error")
-
-    with sp_col:
-        st.markdown("#### Agente SharePoint")
-        agent_status_summary = "No comprobado"
-        if not settings.supabase_configured:
-            status_badge("No es posible comprobarlo sin Supabase", "warning")
-            agent_status_summary = "Sin comprobación"
-        else:
-            try:
-                heartbeats = get_supabase_repo(settings).agent_heartbeats(
-                    active_within_seconds=180
-                )
-                active_agents = [
-                    item for item in heartbeats if item.get("active")
-                ]
-
-                if active_agents:
-                    agent = active_agents[0]
-                    host = str(agent.get("hostname") or "equipo sin nombre")
-                    age = agent.get("age_seconds")
-                    version = str(agent.get("version") or "—")
-                    status_badge(f"Agente activo · {host}", "success")
-                    if age is not None:
-                        st.caption(
-                            f"Última señal: hace {int(age)} s · Versión {version}"
-                        )
-                    else:
-                        st.caption(f"Versión {version}")
-                    agent_status_summary = f"Activo · {host}"
-                elif heartbeats:
-                    agent = heartbeats[0]
-                    host = str(agent.get("hostname") or "equipo sin nombre")
-                    age = agent.get("age_seconds")
-                    status_badge("Agente registrado, pero sin actividad reciente", "warning")
-                    if age is not None:
-                        st.caption(
-                            f"Última señal conocida: {host} · hace {int(age)} s"
-                        )
-                    else:
-                        st.caption(f"Último equipo registrado: {host}")
-                    agent_status_summary = "Registrado, inactivo"
-                else:
-                    status_badge("No se detecta un agente registrado", "warning")
-                    st.caption(
-                        "Streamlit Cloud no puede inspeccionar directamente la PC. "
-                        "La comprobación se realiza mediante la señal de vida que "
-                        "el agente publica en Supabase."
-                    )
-                    agent_status_summary = "No detectado"
-            except Exception as exc:
-                status_badge("No fue posible comprobar el agente", "error")
-                st.caption(str(exc))
-                agent_status_summary = "Error de comprobación"
-
-    st.markdown("#### Estado de configuración")
-    st.dataframe(
-        pd.DataFrame(
-            [
-                {"Componente": "Fuente activa de inventario", "Configurado": settings.meter_data_source},
-                {"Componente": "SQL Server", "Configurado": settings.sql_configured},
-                {"Componente": "Supabase", "Configurado": settings.supabase_configured},
-                {
-                    "Componente": "Tabla inventario Supabase",
-                    "Configurado": settings.supabase_meters_table,
-                },
-                {
-                    "Componente": "Agente SharePoint",
-                    "Configurado": agent_status_summary,
-                },
-                {"Componente": "Modo demo", "Configurado": settings.demo_mode},
-                {
-                    "Componente": "Contraseña de acceso",
-                    "Configurado": bool(settings.app_password),
-                },
-            ]
-        ),
-        hide_index=True,
-        width="stretch",
-    )
