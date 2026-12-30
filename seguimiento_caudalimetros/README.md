@@ -42,7 +42,7 @@ La geodatabase continúa siendo la fuente maestra. Supabase mantiene una copia o
 - Controla reparaciones pendientes con semáforo verde/rojo para señal, calibración, energía, cableado, visualización de datos, repuestos y sustituciones.
 - Registra generalidades por tipo de equipo: ultrasónico, electromagnético, canal abierto e inserción.
 - Material de tubería mediante catálogo (PEAD, PVC, HD, HF, Acero, Asbesto, PEX, Concreto), conservando valores históricos existentes.
-- Circunferencia en ultrasónicos y electromagnéticos; espesor de pared, instalación V/Z, modelo y serie de transductores y Delta con signo en ultrasónicos; factor de calibración en electromagnéticos. El activo se consulta de la geodatabase sin volver a digitarlo.
+- Circunferencia en ultrasónicos y electromagnéticos; espesor de pared, instalación V/Z, modelo y serie de transductores y Delta con signo en ultrasónicos; factor de calibración en electromagnéticos. El activo se consulta del atributo NIS de la geodatabase sin volver a digitarlo; los registros históricos que no contienen NIS conservan la compatibilidad con los alias anteriores.
 - Los campos técnicos se guardan en las revisiones, se precargan desde la última ficha, se pueden editar en el historial y se incluyen en el Dashboard y su exportación CSV.
 - Permite cargar un HTML comparativo manual y almacenarlo en un bucket privado de Supabase.
 - Para SharePoint, el agente extrae únicamente las trazas, layout y configuración de Plotly, las comprime como JSON gzip y evita almacenar Plotly.js repetidamente.
