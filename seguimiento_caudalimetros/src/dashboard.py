@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from src.core import add_months, maintenance_due_status, parse_optional_date
+from src.core import add_months, inventory_asset_number, maintenance_due_status, parse_optional_date
 
 LOCAL_ZONE = ZoneInfo("America/Costa_Rica")
 RED = "🔴 Rojo"
@@ -54,7 +54,9 @@ TELEMETRY_ASPECTS = tuple(
 )
 
 META_COLUMNS = ["Registro", "ID equipo", "Sistema", "Equipo", "Tipo de equipo", "Serie",
-                "Estado inventario", "Fecha de revisión", "Último mantenimiento", "Revisado por",
+                "Activo", "Material de tubería", "Circunferencia (mm)", "Espesor de pared (mm)",
+                "Instalado en", "Modelo de transductores", "Serie de transductores",
+                "Delta", "Factor de calibración", "Estado inventario", "Fecha de revisión", "Último mantenimiento", "Revisado por",
                 "Modalidad de medición", "Caudal puntual (L/s)",
                 "Calidad", "Rectificación", "Gráfico", "Observaciones", "Fallas"]
 DETAIL_COLUMNS = META_COLUMNS + ["Categoría", "Aspecto", "Semáforo", "Estado",
@@ -161,6 +163,9 @@ def build_dashboard_tables(inventory: Iterable[Mapping[str, Any]], reviews: Iter
         meter = meters.get(key, {})
         has_review = bool(review.get("id") or review.get("reviewed_at"))
         method = review.get("measurement_method")
+        equipment_type = _type(review, meter or snapshot)
+        ultrasonic = equipment_type == "Ultrasónico"
+        electromagnetic = equipment_type == "Electromagnético"
         meta = {
             "Registro": _text(review.get("id"), f"sin-revision-{index}"),
             "ID equipo": key,
@@ -168,8 +173,18 @@ def build_dashboard_tables(inventory: Iterable[Mapping[str, Any]], reviews: Iter
                               "Sistema_De_Abastecimiento", "Sistema", "SISTEMA", default="Sin sistema")),
             "Equipo": _first(meter, "Equipo", default=_first(snapshot, "DESCRIPCIO", "DESCRIPCION",
                              "Nombre", default=_text(review.get("equipment_label"), key))),
-            "Tipo de equipo": _type(review, meter or snapshot),
+            "Tipo de equipo": equipment_type,
             "Serie": _text(review.get("equipment_serial"), "Sin serie"),
+            "Activo": (inventory_asset_number(snapshot) if history
+                       else inventory_asset_number(meter) or inventory_asset_number(snapshot)),
+            "Material de tubería": _text(review.get("pipe_material")),
+            "Circunferencia (mm)": review.get("circumference_mm") if ultrasonic or electromagnetic else None,
+            "Espesor de pared (mm)": review.get("wall_thickness_mm") if ultrasonic else None,
+            "Instalado en": _text(review.get("transducer_installation")) if ultrasonic else "",
+            "Modelo de transductores": _text(review.get("transducer_model")) if ultrasonic else "",
+            "Serie de transductores": _text(review.get("transducer_serial")) if ultrasonic else "",
+            "Delta": review.get("ultrasonic_delta") if ultrasonic else None,
+            "Factor de calibración": review.get("calibration_factor") if electromagnetic else None,
             "Estado inventario": _first(meter, "Estado inventario", default="Sin dato"),
             "Fecha de revisión": (review_date(review.get("review_date"))
                                   or review_date(review.get("reviewed_at"))),
