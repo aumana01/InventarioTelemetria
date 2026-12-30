@@ -212,6 +212,25 @@ def test_validate_ultrasonic_dimensions():
     assert any("espesor" in error for error in result.errors)
 
 
+def test_ultrasonic_distance_optional_and_nonnegative():
+    data = {
+        "rectification_status": "No se ha realizado",
+        "is_ultrasonic": True,
+        "circumference_mm": 1000,
+        "wall_thickness_mm": 8.2,
+        "measurement_quality": None,
+    }
+    assert validate_review(data).ok
+    for distance in (None, "", 0, 0.0, 120.5):
+        assert validate_review({**data, "transducer_distance_mm": distance}).ok
+    for distance in (-1, "invalido", float("nan"), float("inf")):
+        result = validate_review({**data, "transducer_distance_mm": distance})
+        assert not result.ok
+        assert any("distancia" in error for error in result.errors)
+    for field in ("circumference_mm", "wall_thickness_mm"):
+        assert not validate_review({**data, field: 0, "transducer_distance_mm": 0}).ok
+
+
 def test_validate_html_file():
     assert validate_html_file("grafico.html", b"<html><body>ok</body></html>").ok
     assert not validate_html_file("grafico.csv", b"a,b").ok
