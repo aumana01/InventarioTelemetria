@@ -207,7 +207,17 @@ ese equipo. Instalar `pyodbc` con pip no instala el controlador de Microsoft.
 En Streamlit Cloud, mantenga `data_source = "supabase"`: la ausencia de ODBC
 en el servidor web no impide consultar un inventario Supabase sincronizado.
 El diagnóstico distingue la disponibilidad del controlador local de la prueba
-real de conexión SQL a través de la red AyA.
+real de conexión SQL a través de la red AyA. Un error HYT00/HYT01 indica que
+la conexión no se completó dentro del tiempo de espera; compruebe la red,
+servidor/instancia, puerto y firewall desde el equipo que ejecuta Python.
+
+Los activos identificados por nombre o sistema se conservan en el selector,
+las fichas y el Dashboard incluso si no tienen coordenadas WGS84 válidas.
+Solo se dibujan en el mapa los activos cuya ubicación es válida. En la vista
+**Diagnóstico → Verificación del inventario recibido** se pueden buscar equipos
+en la fuente activa y distinguir los registros sin ubicación de los que no
+están presentes en la copia consultada. Si faltan en Supabase, verifique la
+sincronización desde la red AyA.
 
 ## 5. Valores de data_source
 
