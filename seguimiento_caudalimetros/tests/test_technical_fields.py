@@ -102,6 +102,16 @@ class TechnicalFieldsTests(TestCase):
         self.assertEqual(ui.widgets["Activo (geodatabase)"]["value"], "1234")
         self.assertNotIn("activo", payload)
 
+    def test_distance_can_be_blank_or_zero_in_form(self):
+        for distance in (None, 0, 120.5):
+            payload, ui, errors = render_form("Ultrasónico", {
+                "circumference_mm": 1000, "wall_thickness_mm": 8,
+                "transducer_distance_mm": distance,
+            })
+            self.assertEqual(payload["transducer_distance_mm"], distance)
+            self.assertIn("Distancia de transductores [mm] (opcional)", ui.widgets)
+            self.assertFalse(errors)
+
     def test_electromagnetic_circumference_and_calibration(self):
         payload, ui, errors = render_form("Electromagnético", {
             "pipe_material": "Acero", "circumference_mm": 500,
