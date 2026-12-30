@@ -63,7 +63,7 @@ def render_form(equipment_type, values, *, technical_ready=True):
     exec(compile(ast.Module(body=[function], type_ignores=[]), str(path), "exec"), ns)
     errors = []
     payload = ns["render_equipment_generalities"](
-        "test", equipment_type, values, inventory_snapshot={"ACTIVO": "1234"},
+        "test", equipment_type, values, inventory_snapshot={"NIS": "1234", "ACTIVO": "OTRO"},
         technical_ready=technical_ready, field_errors=errors,
     )
     return payload, ui, errors
@@ -134,9 +134,12 @@ class TechnicalFieldsTests(TestCase):
         self.assertEqual(previous["ultrasonic_delta"], 0)
         self.assertEqual(previous["transducer_model"], "X")
         self.assertEqual(inventory_asset_number({"NÚMERO_ACTIVO": "A001"}), "A001")
+        self.assertEqual(inventory_asset_number({"NIS": "000123", "ACTIVO": "OTRO"}), "000123")
+        self.assertEqual(inventory_asset_number({"nis": 123.0}), "123")
+        self.assertEqual(inventory_asset_number({"NIS": None, "ACTIVO": "OTRO"}), "")
 
     def test_dashboard_technical_fields_respect_equipment_type(self):
-        inventory = [{"ID equipo": "FM-1", "Equipo": "Prueba", "ACTIVO": "001"}]
+        inventory = [{"ID equipo": "FM-1", "Equipo": "Prueba", "NIS": "001", "ACTIVO": "OTRO"}]
         reviews = [{"id": "r", "equipment_key": "FM-1", "equipment_type": "Electromagnético",
                     "reviewed_at": "2026-12-30T10:00:00Z", "pipe_material": "PVC",
                     "circumference_mm": 400, "calibration_factor": 1.1,
@@ -147,6 +150,12 @@ class TechnicalFieldsTests(TestCase):
         self.assertEqual(summary.iloc[0]["Factor de calibración"], 1.1)
         self.assertIsNone(summary.iloc[0]["Delta"])
         self.assertEqual(summary.iloc[0]["Modelo de transductores"], "")
+        reviews[0]["geodatabase_snapshot"] = {"NIS": "ANTERIOR"}
+        historical, _ = build_dashboard_tables(inventory, reviews, history=True)
+        self.assertEqual(historical.iloc[0]["Activo"], "ANTERIOR")
+        inventory[0]["NIS"] = None
+        current, _ = build_dashboard_tables(inventory, reviews)
+        self.assertEqual(current.iloc[0]["Activo"], "")
 
     def test_schema_probe_handles_old_schema_and_current_schema(self):
         class FakeMissing(Exception):
