@@ -121,6 +121,7 @@ def render_dashboard(
                 "ID equipo": _choose(a3, "Código de equipo", frame, "ID equipo"),
                 "Material de tubería": _choose(a1, "Material de tubería", frame, "Material de tubería"),
                 "Instalado en": _choose(a2, "Instalación V/Z", frame, "Instalado en"),
+                "Actualizar NIS": _choose(a3, "Actualización de activo en geodatabase", frame, "Actualizar NIS"),
             })
             if detail:
                 selections["Categoría"] = _choose(a1, "Mantenimiento / reparación / control", frame, "Categoría")
